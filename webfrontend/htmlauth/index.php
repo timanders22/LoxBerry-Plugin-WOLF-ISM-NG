@@ -2121,7 +2121,7 @@ if ($wi_dplog !== '' && $wi_dplog !== $wi_log) {
     $wi_dpgr = (int) @filesize($wi_dplog);
 ?>
 <h2><?= wi_t('LOG.H_DP') ?></h2>
-<div class="sm-small"><?= sprintf(wi_t('LOG.DATEI_KURZ'), '<span class="sm-mono">' . wi_e($wi_dplog) . '</span>') ?>
+<div class="sm-small"><?= sprintf(wi_t('LOG.DATEI_KURZ'), '<span class="sm-mono">' . wi_e($wi_dplog) . '</span>') ?>&#32;
 &middot; <?= sprintf(wi_t('LOG.GROESSE'), wi_e(number_format($wi_dpgr / 1024, 1, ',', '.'))) ?></div>
 <div class="sm-legende"><span><i class="sm-punkt sm-b-aktion"></i> <?= wi_t('LEGENDE.AKTION') ?></span></div>
 <div class="sm-knopfreihe">

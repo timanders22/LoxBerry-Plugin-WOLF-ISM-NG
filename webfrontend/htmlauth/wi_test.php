@@ -130,7 +130,7 @@ function wi_pruefzeilen($cfg)
      * gueltige heisst "gerade laeuft eine Aktualisierung" - das ist weder
      * gut noch schlecht, sondern voruebergehend -, und eine liegengebliebene
      * gilt nicht mehr und haelt nichts auf. Zu jeder Regel gehoert das
-     * Werkzeug, das sie findet (CLAUDE.md, Abschnitt 6). */
+     * Werkzeug, das sie findet (Hausregeln, Abschnitt 6). */
     $wi_marke = wi_upgrade_marke();
     if ($wi_marke === '' || !is_file($wi_marke)) {
         $z[] = array(1, wi_t('PZ.MARKE'), wi_t('PZ.MARKE_KEINE'));

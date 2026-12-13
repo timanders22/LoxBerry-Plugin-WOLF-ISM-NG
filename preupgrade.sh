@@ -83,7 +83,7 @@ fi
 # ---------- Update-Schutz (05.11.2026, Bauart Govee 0.9.34) ----------
 # plugininstall.pl bricht nur bei Rueckgabewert >1 vor purge_installation ab. Die Kopie entsteht als <Ziel>.neu.<pid>, traegt 0600,
 # BEVOR Inhalt hineinkommt, wird mit cmp verglichen und erst dann per mv an ihren Platz gestellt: eine heile Sicherung bleibt heil.
-# 3.1.22 (Entscheidung des Hausherrn 18.11.2026, Frage 39 der Nacht: "Ich folge deinen Empfehlungen"; CLAUDE.md 9): vor
+# 3.1.22 (Entscheidung des Hausherrn 18.11.2026, Frage 39 der Nacht: "Ich folge deinen Empfehlungen"; Hausregeln 9): vor
 # dem mv bekommt die Kopie die Rechte ihres Originals (chmod --reference). Bis dahin blieb sie 0600, waehrend
 # wi_config_write() die Konfiguration mit 0644 schreibt und wi_zweitschrift_ziehen() die Zweitschrift ebenso -
 # zwei Rechte fuer dieselbe Datei, und postinstall.sh trug die 0600 mit cp -p auf die Konfiguration zurueck.
