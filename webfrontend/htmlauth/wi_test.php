@@ -297,6 +297,8 @@ function wi_pruefzeilen($cfg)
     // --- Reiterleiste, Bereiche und Positivliste gegeneinander -------------
     list($ok2, $txt2) = wi_reiter_pruefen();
     $z[] = array($ok2 === -1 ? -1 : ($ok2 ? 1 : 0), wi_t('PZ.REITER'), $txt2);
+    list($wi_sb_ok, $wi_sb_satz) = schaubild_pruefzeile(require __DIR__ . '/schaubild_linie.php');
+    $z[] = array($wi_sb_ok ? 1 : 0, wi_t('SCHAUBILD.PRUEFUNG'), $wi_sb_satz);
 
     // --- Steht zu JEDER Einstellung eine Wertpruefung bereit? --------------
     // wi_wert_taugt() ist die gemeinsame Positivliste von Formular und

@@ -32,6 +32,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * laufen darueber, in allen Linien gleich (Auftrag des Hausherrn 12.11.2026); diese Linie uebergibt nur ihre
  * Beschreibung (wi_sicherung_beschreibung()). Antwortet als Einstieg mit 403. */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 3.1.27, Regeln/07)
 
 if (!function_exists('wi_e')) {
@@ -1034,7 +1035,7 @@ function wi_stoercode_tabellen()
                     continue;
                 }
                 $p = explode(';', $z, 2);
-                if (count($p) === 2 && ctype_digit(trim($p[0]))) {
+                if (count($p) === 2 && preg_match('/^[0-9]+\z/', trim($p[0])) === 1) {
                     $n++;
                 }
             }
@@ -1091,7 +1092,7 @@ function wi_stoercodes()
                 continue;
             }
             $s = explode(';', $z, 2);
-            if (count($s) === 2 && ctype_digit(trim($s[0]))) {
+            if (count($s) === 2 && preg_match('/^[0-9]+\z/', trim($s[0])) === 1) {
                 $t[(int) trim($s[0])] = trim($s[1]);
             }
         }
@@ -1179,8 +1180,8 @@ function wi_schreibprobe($cfg, $id, $wert, $ernst)
 {
     $id = trim((string) $id);
     $wert = trim((string) $wert);
-    if (!ctype_digit($id)) {
-        return array(false, sprintf(wi_t('PRUEF.SP_ID_UNGUELTIG'), wi_e($id)));
+    if (!preg_match('/^[0-9]+\z/', $id)) {
+        return array(false, sprintf(wi_t('PRUEF.SP_ID_UNGUELTIG'), $id));
     }
     $dps = wi_datenpunkte(wi_cfg($cfg, 'fw_version', '1.8'));
     $dp = null;
@@ -1192,11 +1193,11 @@ function wi_schreibprobe($cfg, $id, $wert, $ernst)
     }
     if ($dp === null) {
         return array(false, sprintf(wi_t('PRUEF.SP_UNBEKANNT'), (int) $id,
-                                    wi_e(wi_cfg($cfg, 'fw_version', '1.8'))));
+                                    wi_cfg($cfg, 'fw_version', '1.8')));
     }
     if (strpos($dp['io'], 'In') === false) {
         return array(false, sprintf(wi_t('PRUEF.SP_NICHT_SCHREIBBAR'),
-                                    (int) $id, wi_e($dp['name'])));
+                                    (int) $id, $dp['name']));
     }
     if ($wert === '') {
         return array(false, wi_t('PRUEF.SP_KEIN_WERT'));
@@ -1207,16 +1208,16 @@ function wi_schreibprobe($cfg, $id, $wert, $ernst)
         // Der Trockenlauf sendet NICHTS. Er sagt, was hinausginge - und zwar
         // mit einem Satz, den man nicht mit dem Ernstfall verwechseln kann.
         return array(true, sprintf(wi_t('PRUEF.SP_TROCKEN'),
-                                   wi_e($dp['geraet']), wi_e($dp['name']),
-                                   wi_e($dp['dpt']), wi_e($zeile),
-                                   wi_e(wi_localip()),
-                                   wi_e(wi_cfg($cfg, 'input_port', '12005'))));
+                                   $dp['geraet'], $dp['name'],
+                                   $dp['dpt'], $zeile,
+                                   wi_localip(),
+                                   wi_cfg($cfg, 'input_port', '12005')));
     }
 
     $antwort = wi_befehl_senden($cfg, $zeile);
     return array($antwort !== '' && substr($antwort, 0, 2) === 'OK',
-                 sprintf(wi_t('PRUEF.SP_ERNST'), wi_e($zeile),
-                         wi_e($antwort !== '' ? $antwort : wi_t('PRUEF.SP_KEINE_ANTWORT'))));
+                 sprintf(wi_t('PRUEF.SP_ERNST'), $zeile,
+                         ($antwort !== '' ? $antwort : wi_t('PRUEF.SP_KEINE_ANTWORT'))));
 }
 
 /**
@@ -1311,6 +1312,7 @@ function wi_sicherung_beschreibung()
     /* 3.1.27: der Teil meldung auch als Block - ein unbekannter Unterschluessel wird dann verworfen und genannt (wie bei
      * tts), statt die ganze Sicherung abzuweisen (Pruefstand-Vorablauf 24.11.2026, Zeile block). */
     $schluessel['meldung'] = meld_sicherung_knoten(wi_meld_anlaesse(), wi_meld_k());
+    $schluessel['schaubild'] = schaubild_sicherung_knoten(array('t' => 'wi_t'));
     return array(
         'kennzeichen' => 'LoxBerry-Plugin-WOLF-ISM-NG',
         'hinweis' => wi_t('EINST.SICH_KOPF_HINWEIS'),
@@ -1324,6 +1326,7 @@ function wi_sicherung_beschreibung()
             'ansage_stoerung' => function ($w) { return wi_sicherung_teil_haken('ansage_stoerung', $w); },
             'ansage_ausfall' => function ($w) { return wi_sicherung_teil_haken('ansage_ausfall', $w); },
             'meldung' => 'wi_sicherung_teil_meldung',     // 3.1.27
+            'schaubild' => 'wi_sicherung_teil_schaubild',
             'tts' => 'wi_sicherung_teil_tts',
             'ansage_regeln' => 'wi_sicherung_teil_regeln',
         ),
@@ -1359,6 +1362,14 @@ function wi_sicherung_teil_meldung($w)
     $aus = array();
     foreach ($f as $x) { $aus[] = 'meldung: ' . wi_e(meld_beanstandung_text($x, wi_meld_k())); }
     return array(null, $aus);
+}
+
+/** Teil schaubild (Takt, Regler duerfen schalten): ein gueltiger Block, sonst abgewiesen. */
+function wi_sicherung_teil_schaubild($w)
+{
+    $k = schaubild_sicherung_knoten(array('t' => 'wi_t'));
+    $aus = array_map('wi_e', call_user_func($k['pruefen'], $w));
+    return array($aus ? null : $w, $aus);
 }
 
 /** Teil ansage_stoerung / ansage_ausfall: ein Haken 0 oder 1, wie bis 3.1.21. */
@@ -1587,6 +1598,7 @@ function wi_sicherung_daten($cfg)
         'ansage_stoerung' => (string) $a['stoerung'],
         'ansage_ausfall' => (string) $a['ausfall'],
         'meldung' => $a['meldung'],     // 3.1.27
+        'schaubild' => $a['schaubild'],
         'tts' => ansage_sicherung_bereinigen($a['tts']),
         'ansage_regeln' => wi_ansage_regeln($a),
     );
@@ -1617,7 +1629,7 @@ function wi_sicherung_speichern($neu, $jetzt, $r)
         return true;
     }
     $a = wi_ansage_lesen();
-    foreach (array('ansage_stoerung' => 'stoerung', 'ansage_ausfall' => 'ausfall', 'tts' => 'tts', 'meldung' => 'meldung',
+    foreach (array('ansage_stoerung' => 'stoerung', 'ansage_ausfall' => 'ausfall', 'tts' => 'tts', 'meldung' => 'meldung', 'schaubild' => 'schaubild',
                    'ansage_regeln' => 'ansage_regeln') as $teil => $feld) {
         if (array_key_exists($teil, $t) && $t[$teil] !== null) {
             $a[$feld] = $t[$teil];
@@ -1762,10 +1774,10 @@ function wi_wert_taugt($k, $v)
         case 'ism8i_port':
         case 'input_port':
         case 'multicast_port':
-            return ctype_digit($v) && (int) $v >= 1 && (int) $v <= 65535;
+            return preg_match('/^[0-9]+\z/', $v) === 1 && (int) $v >= 1 && (int) $v <= 65535;
         case 'herzschlag':
         case 'abgleich_takt':
-            return ctype_digit($v) && (int) $v >= 0 && (int) $v <= 86400;
+            return preg_match('/^[0-9]+\z/', $v) === 1 && (int) $v >= 0 && (int) $v <= 86400;
         case 'online_timeout':
             return preg_match('/^(-1|[0-9]+)$/', $v) === 1;
         case 'output':
@@ -1793,11 +1805,11 @@ function wi_wert_taugt($k, $v)
         case 'sg_awattar_ordner':
             return preg_match('/^[A-Za-z0-9_-]{1,64}$/', $v) === 1;
         case 'sg_stunden':
-            return ctype_digit($v) && (int) $v >= 0 && (int) $v <= 24;
+            return preg_match('/^[0-9]+\z/', $v) === 1 && (int) $v >= 0 && (int) $v <= 24;
         case 'sg_block':
-            return ctype_digit($v) && (int) $v >= 1 && (int) $v <= 12;
+            return preg_match('/^[0-9]+\z/', $v) === 1 && (int) $v >= 1 && (int) $v <= 12;
         case 'sg_horizont':
-            return ctype_digit($v) && (int) $v >= 1 && (int) $v <= 48;
+            return preg_match('/^[0-9]+\z/', $v) === 1 && (int) $v >= 1 && (int) $v <= 48;
         case 'sg_kreis':
             return in_array($v, array('direkt', 'mischer1', 'mischer2', 'mischer3'), true);
         case 'sg_ww_normal':
@@ -1815,11 +1827,11 @@ function wi_wert_taugt($k, $v)
             return preg_match('/^-?[0-9]{1,2}(\.[0-9])?$/', $v) === 1
                    && (float) $v >= -4 && (float) $v <= 4;
         case 'sg_laden_max':
-            return ctype_digit($v) && (int) $v >= 1 && (int) $v <= 24;
+            return preg_match('/^[0-9]+\z/', $v) === 1 && (int) $v >= 1 && (int) $v <= 24;
         case 'sg_14a_modus':
             return in_array($v, array('spar', 'standby'), true);
         case 'sg_14a_alter':
-            return ctype_digit($v) && (int) $v >= 0 && (int) $v <= 86400;
+            return preg_match('/^[0-9]+\z/', $v) === 1 && (int) $v >= 0 && (int) $v <= 86400;
     }
     // Ein Schluessel, den diese Liste nicht kennt, kommt nicht durch. Wer
     // wi_defaults() erweitert, erweitert diese Liste mit - der Reiter Test
@@ -2564,7 +2576,7 @@ function wi_pid_von($skript)
         return 0;
     }
     foreach ((array) @scandir('/proc') as $e) {
-        if (ctype_digit((string) $e) && wi_ist_prozess((int) $e, $skript)) {
+        if (preg_match('/^[0-9]+\z/', (string) $e) === 1 && wi_ist_prozess((int) $e, $skript)) {
             return (int) $e;
         }
     }
@@ -3277,7 +3289,8 @@ function wi_ansage_anlaesse()
 function wi_ansage_vorgaben()
 {
     return array('tts' => ansage_werk_block(), 'stoerung' => '1', 'ausfall' => '1', 'ansage_regeln' => array(), 'ansage_token_herkunft' => array(),
-                 'meldung' => meld_vorgaben(wi_meld_anlaesse(), wi_meld_haken_vorgabe()));     // 3.1.27: Meldungen an SignalBot, ab Werk aus
+                 'meldung' => meld_vorgaben(wi_meld_anlaesse(), wi_meld_haken_vorgabe()),     // 3.1.27: Meldungen an SignalBot, ab Werk aus
+                 'schaubild' => schaubild_vorgaben());
 }
 
 function wi_ansage_datei()
@@ -3319,6 +3332,7 @@ function wi_ansage_lesen()
     }
     /* 3.1.27: der Block der Meldungen an SignalBot, wie er steht (gueltig oder nicht entscheidet meld_block()). */
     $a['meldung'] = array_key_exists('meldung', $d) ? $d['meldung'] : $v['meldung'];
+    $a['schaubild'] = array_key_exists('schaubild', $d) ? $d['schaubild'] : $v['schaubild'];
     return $a;
 }
 
@@ -3330,6 +3344,7 @@ function wi_ansage_schreiben($a)
         $aus[$n] = (string) $a[$n];
     }
     if (isset($a['meldung'])) { $aus['meldung'] = $a['meldung']; }     // 3.1.27
+    if (isset($a['schaubild'])) { $aus['schaubild'] = $a['schaubild']; }
     return wi_json_schreiben(wi_ansage_datei(), $aus, 0600);
 }
 

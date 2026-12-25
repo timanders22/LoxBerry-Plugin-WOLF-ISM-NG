@@ -162,7 +162,7 @@ function wi_sg_preise($cfg)
         }
         $p = array();
         foreach ($d['preise'] as $ts => $wert) {
-            if (!ctype_digit((string) $ts) || !is_numeric($wert)) {
+            if (!preg_match('/^[0-9]+\z/', (string) $ts) || !is_numeric($wert)) {
                 continue;
             }
             $ts = (int) $ts;
@@ -477,7 +477,7 @@ function wi_sg_14a_auswerten($d, $mtime, $jetzt, $grenze)
     }
     if (array_key_exists('ts', $d)) {
         $t = $d['ts'];
-        if (!(is_int($t) || (is_string($t) && ctype_digit($t)))) {
+        if (!(is_int($t) || (is_string($t) && preg_match('/^[0-9]+\z/', $t) === 1))) {
             return array(null, -1, 'SG.E14_KAPUTT_TS');
         }
         $t = (string) $t;

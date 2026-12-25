@@ -11,6 +11,9 @@
  * Kompatibel mit PHP 7.4 und PHP 8.x (LoxBerry 3.x/4.x).
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('geraete' => 1, 'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 // Meldungen ins Protokoll, nicht in den Browser: bis 3.0.7 standen Pfade
 // und Dateinamen auf der Seite. Damit ein fataler Fehler trotzdem keine
@@ -93,6 +96,7 @@ if (wi_upgrade_laeuft()) {
 }
 
 $wi_saved = false;
+$wi_gut = '';
 $wi_error = '';
 $wi_hinweis = '';
 $wi_beanstandungen = array();
@@ -119,6 +123,9 @@ $wi_post = isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === '
  * das Ergebnis reist in data/plugins/<ordner>/einmalmeldung.json (0600,
  * hoechstens 120 s alt, NUR beim GET gelesen und dabei geloescht). Die
  * Downloads (Vorlage, Sicherung) liefern weiter unmittelbar ihre Datei. */
+$wi_sb = require __DIR__ . '/schaubild_linie.php';
+$wi_sb_felder = wi_fmt() . '<input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if (!$wi_post) { schaubild_abruf($wi_sb, $wi_sb_felder); }
 $wi_flash_datei = wi_einmal_datei();
 $wi_flash_tab = '';
 if (!$wi_post && is_file($wi_flash_datei)) {
@@ -127,7 +134,7 @@ if (!$wi_post && is_file($wi_flash_datei)) {
     $wi_flash_alter = (is_array($wi_flash) && isset($wi_flash['ts'])) ? time() - (int) $wi_flash['ts'] : 9999;
     if (is_array($wi_flash) && $wi_flash_alter >= -5 && $wi_flash_alter <= 120) {
         $wi_saved = !empty($wi_flash['saved']);
-        foreach (array('error', 'hinweis', 'test_titel', 'test_text', 'test_tab') as $wi_fk) {
+        foreach (array('error', 'gut', 'hinweis', 'test_titel', 'test_text', 'test_tab') as $wi_fk) {
             if (isset($wi_flash[$wi_fk]) && is_string($wi_flash[$wi_fk])) {
                 ${'wi_' . $wi_fk} = $wi_flash[$wi_fk];
             }
@@ -227,7 +234,7 @@ if ($wi_post) {
 $wi_wunsch = isset($_POST['activetab']) && is_string($_POST['activetab']) ? (string) $_POST['activetab']
     : ($wi_flash_tab !== '' ? $wi_flash_tab
     : (isset($_GET['tab']) && is_string($_GET['tab']) ? 'tab-' . (string) $_GET['tab'] : ''));
-$wi_tab = preg_match('/^tab-(settings|mqtt|sg|loxone|test|log)$/', $wi_wunsch)
+$wi_tab = preg_match('/^tab-(settings|schaubild|mqtt|sg|loxone|test|log)$/', $wi_wunsch)
     ? $wi_wunsch : 'tab-settings';
 
 /* ============ Loxone-Vorlage herunterladen ============ */
@@ -424,6 +431,13 @@ if ($wi_post && isset($_POST['save_sg'])) {
     }
 }
 
+/* ============ Schaubild (schaubild.php, schaubild_linie.php) ============ */
+if ($wi_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    $wi_tab = 'tab-schaubild';
+    list($wi_sb_ok, $wi_sb_satz) = schaubild_absenden($wi_sb, $_POST);
+    if ($wi_sb_ok) { $wi_gut = $wi_sb_satz; } else { $wi_error = wi_e($wi_sb_satz); }
+}
+
 /* ============ Trockenlauf des SG-Moduls ============ */
 if ($wi_post && isset($_POST['sg_probe'])) {
     $wi_tab = 'tab-sg';
@@ -504,7 +518,7 @@ if ($wi_post && isset($_POST['save'])) {
         if ($t === '') {
             return (string) $alt;
         }
-        if (!ctype_digit($t) || (int) $t < 1 || (int) $t > 65535) {
+        if (!preg_match('/^[0-9]+\z/', $t) || (int) $t < 1 || (int) $t > 65535) {
             $wi_beanstandungen[] = sprintf(wi_t('MELDUNG.PORT_UNGUELTIG'),
                 wi_e($feld), wi_e($t), wi_e((string) $alt));
             $wi_falsch[] = $schluessel;
@@ -520,7 +534,7 @@ if ($wi_post && isset($_POST['save'])) {
         if ($t === '') {
             return (string) $alt;
         }
-        if (!ctype_digit($t) || (int) $t < $min || (int) $t > $max) {
+        if (!preg_match('/^[0-9]+\z/', $t) || (int) $t < $min || (int) $t > $max) {
             $wi_beanstandungen[] = sprintf(wi_t('MELDUNG.ZAHL_UNGUELTIG'),
                 wi_e($feld), wi_e($t), (int) $min, (int) $max, wi_e((string) $alt));
             $wi_falsch[] = $schluessel;
@@ -773,7 +787,7 @@ if ($wi_post && isset($_POST['save_ansage'])) {
  * hat. Laesst sich die Einmalmeldung nicht ablegen, wird die Seite wie bis
  * 3.1.5 unmittelbar gezeigt: lieber ohne Umleitung als ohne Ergebnis. */
 if ($wi_post) {
-    $wi_flash = array('ts' => time(), 'saved' => $wi_saved ? 1 : 0, 'error' => $wi_error,
+    $wi_flash = array('ts' => time(), 'saved' => $wi_saved ? 1 : 0, 'gut' => $wi_gut, 'error' => $wi_error,
                       'hinweis' => (string) $wi_hinweis, 'beanstandungen' => $wi_beanstandungen,
                       'hinweise' => $wi_hinweise, 'test_titel' => $wi_test_titel,
                       'test_text' => $wi_test_text, 'test_tab' => $wi_test_tab,
@@ -884,7 +898,14 @@ $wi_sicherung_mangel = wi_sicherung_maengel($wi_cfg);
 .sm-bild img { max-width: 100%; height: auto; border: 1px solid #ccc; border-radius: 4px; background: #fff; }
 .sm-bild figcaption { font-size: .9em; color: #555; margin-top: 4px; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-knopfreihe .sm-btn { flex: 0 0 auto; min-width: 250px; text-align: center;
     display: inline-flex; align-items: center; justify-content: center; line-height: 1.25; margin-top: 0; }
 .sm-legende { display: flex; flex-wrap: wrap; gap: 14px; margin: 10px 0 2px; font-size: 0.86em; color: #555; }
@@ -953,6 +974,7 @@ $wi_sicherung_mangel = wi_sicherung_maengel($wi_cfg);
 <div class="sm-alert sm-ok"><b><?= wi_t('MELDUNG.GESPEICHERT') ?></b>
 <?= $wi_hinweis !== '' ? ' ' . wi_e(trim($wi_hinweis)) : '' ?></div>
 <?php } ?>
+<?php if ($wi_gut !== '') { ?><div class="sm-alert sm-ok"><?= wi_e($wi_gut) ?></div><?php } ?>
 <?php if ($wi_error !== '') { ?><div class="sm-alert sm-err"><b><?= wi_t('MELDUNG.FEHLER') ?></b> <?= $wi_error ?></div><?php } ?>
 <?php if ($wi_beanstandungen) { ?>
 <div class="sm-alert sm-warn"><b><?= wi_t('MELDUNG.BEANSTANDET') ?></b>
@@ -1005,6 +1027,9 @@ $wi_sicherung_mangel = wi_sicherung_maengel($wi_cfg);
     <a class="sm-tab<?php echo $wi_tab === 'tab-settings' ? ' sm-active' : ''; ?>"
        data-pane="tab-settings"
        href="index.php?tab=settings"><?= wi_t('REITER.EINSTELLUNGEN') ?></a>
+    <a class="sm-tab<?php echo $wi_tab === 'tab-schaubild' ? ' sm-active' : ''; ?>"
+       data-pane="tab-schaubild"
+       href="index.php?tab=schaubild"><?= wi_t('SCHAUBILD.REITER') ?></a>
     <a class="sm-tab<?php echo $wi_tab === 'tab-mqtt' ? ' sm-active' : ''; ?>"
        data-pane="tab-mqtt"
        href="index.php?tab=mqtt"><?= wi_t('REITER.MQTT') ?></a>
@@ -1177,6 +1202,12 @@ $wi_ans = wi_ansage_lesen(); ?>
 <?= sicherung_haken_zeile(wi_sicherung_beschreibung()) ?>
 <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="laden" value="1"><?= wi_t('EINST.LADEN') ?></button>
 </form>
+</div>
+
+<!-- ================= Reiter: Schaubild ================= -->
+<div class="sm-pane<?php echo $wi_tab === 'tab-schaubild' ? ' sm-active' : ''; ?>" id="tab-schaubild">
+<h2><?= wi_t('SCHAUBILD.REITER') ?></h2>
+<?= schaubild_reiter_html($wi_sb, $wi_sb_felder) ?>
 </div>
 
 <!-- ================= Reiter: MQTT ================= -->
@@ -2000,14 +2031,14 @@ foreach ($wi_ids as $wi_id2) {
         $dp = $wi_nach_id[$wi_id2];
         // Betriebsarten: die nackte Zahl in Klartext.
         $tab = wi_art_tabelle($dp, $wi_fw);
-        if ($tab !== null && ctype_digit(trim((string) $w['w']))) {
+        if ($tab !== null && preg_match('/^[0-9]+\z/', trim((string) $w['w'])) === 1) {
             $n = (int) $w['w'];
             $klar = isset($tab[$n]) && $tab[$n] !== '-' ? $tab[$n] : wi_t('WERT.UNBEKANNT');
         }
         // Stoercode: nur, wenn eine Tabelle hinterlegt ist (V23).
         if ($klar === '' && $dp['dpt'] === 'DPT_Value_1_Ucount'
             && strpos($dp['name'], 'törcode') !== false
-            && ctype_digit(trim((string) $w['w']))) {
+            && preg_match('/^[0-9]+\z/', trim((string) $w['w'])) === 1) {
             $s = wi_stoercode((int) $w['w']);
             $klar = $s !== '' ? $s : wi_t('WERT.KEIN_STOERTEXT');
         }
@@ -2210,6 +2241,7 @@ if ($wi_dplog !== '' && $wi_dplog !== $wi_log) {
     }
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 /* O11: die gerenderten Pruefzeilen einsetzen, dann ausgeben. */
 $wi_html = (string) ob_get_clean();
