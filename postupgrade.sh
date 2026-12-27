@@ -1,6 +1,11 @@
 #!/bin/sh
 
 # To use important variables from command line use the following code:
+# [upgrade_daten] Argumente des Installers festhalten und den Baustein laden; am Ende raeumt er den Stand
+# [upgrade_daten] fuer den Abbruchfall ab.
+UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
+[ -f "$(dirname "$0")/upgrade_daten.sh" ] && . "$(dirname "$0")/upgrade_daten.sh"
+
 COMMAND=$0    # Zero argument is shell command
 PTEMPDIR=$1   # First argument is temp folder during install
 PSHNAME=$2    # Second argument is Plugin-Name for scipts etc.
@@ -51,11 +56,23 @@ PBIN="$WI_BASE/bin/plugins/$PDIR"
 # "cp -p -r" jede Sicherung ueber die Vorgabe und meldete "wiederhergestellt"
 # (Fall W20). Dieselbe Regel wie in preupgrade.sh und postinstall.sh.
 wi_hat_inhalt() {
-    [ -f "$1" ] && grep -Eiq '^[[:space:]]*enable[[:space:]]+[01][[:space:]]*$' "$1"
+    [ -f "$1" ] && grep -Eiq '^[[:space:]]*enable[[:space:]]+[01][[:space:]]*$' "$1" \
+        && [ "$(tr -d '\000' < "$1" | wc -c)" -eq "$(wc -c < "$1")" ]
+}
+wi_ist_vorgabe() {
+    [ -s "$1" ] && [ -s "$2" ] || return 1
+    ! grep -Ev '^[[:space:]]*(#|$)' "$1" | grep -qvxFf "$2"
 }
 WI_ZURUECK=0
 if [ -d "$SICHERUNG" ]; then
-    if wi_hat_inhalt "$SICHERUNG/wolf_ism8i.conf"; then
+    WI_WERK="${6:-$(pwd)}/config/wolf_ism8i.conf"
+    if wi_ist_vorgabe "$SICHERUNG/wolf_ism8i.conf" "$WI_WERK" && wi_hat_inhalt "$PCONFIG/wolf_ism8i.conf" \
+            && ! wi_ist_vorgabe "$PCONFIG/wolf_ism8i.conf" "$WI_WERK"; then
+        rm -f "$SICHERUNG/wolf_ism8i.conf"
+        cp -p -r "$SICHERUNG/." "$PCONFIG/" 2>/dev/null
+        WI_ZURUECK=1
+        echo "<WARNING> Die gesicherte Konfiguration war die mitgelieferte Vorgabe; es gilt der Stand der Zweitschrift."
+    elif wi_hat_inhalt "$SICHERUNG/wolf_ism8i.conf"; then
         echo "<INFO> Copy back existing config files $SICHERUNG/* -> $PCONFIG/"
         cp -p -r "$SICHERUNG/." "$PCONFIG/" 2>/dev/null
         if cmp -s "$SICHERUNG/wolf_ism8i.conf" "$PCONFIG/wolf_ism8i.conf"; then
@@ -66,8 +83,18 @@ if [ -d "$SICHERUNG" ]; then
             echo "<WARNING> Sie liegt unter $SICHERUNG."
         fi
     else
-        echo "<WARNING> Die Sicherung $SICHERUNG/wolf_ism8i.conf fehlt oder traegt keinen"
-        echo "<WARNING> Inhalt - sie wurde NICHT zurueckgespielt; es gilt die Vorgabe."
+        if [ -s "$SICHERUNG/wolf_ism8i.conf" ]; then
+            mv -f "$SICHERUNG/wolf_ism8i.conf" "$SICHERUNG/wolf_ism8i.conf.kaputt" 2>/dev/null
+        else
+            rm -f "$SICHERUNG/wolf_ism8i.conf"
+        fi
+        cp -p -r "$SICHERUNG/." "$PCONFIG/" 2>/dev/null && WI_ZURUECK=1
+        if wi_hat_inhalt "$PCONFIG/wolf_ism8i.conf" && ! wi_ist_vorgabe "$PCONFIG/wolf_ism8i.conf" "$WI_WERK"; then
+            echo "<WARNING> wolf_ism8i.conf fehlte vor dem Update, war leer oder beschaedigt; es gilt der Stand der Zweitschrift."
+        else
+            echo "<WARNING> wolf_ism8i.conf fehlte vor dem Update, war leer oder beschaedigt, und es gibt keine brauchbare"
+            echo "<WARNING> Zweitschrift; es gelten die Werkseinstellungen."
+        fi
     fi
 else
     echo "<WARNING> Keine gesicherte Konfiguration unter $SICHERUNG gefunden."
@@ -163,4 +190,6 @@ if [ -f "$BBSH" ]; then
 fi
 
 # Exit with Status 0
+# [upgrade_daten] Alles ist zurueckgespielt: den Stand fuer den Abbruchfall abraeumen.
+if command -v upgrade_daten_fertig >/dev/null 2>&1; then upgrade_daten_fertig "$UPGD_ORDNER" "$UPGD_WURZEL"; fi
 exit 0

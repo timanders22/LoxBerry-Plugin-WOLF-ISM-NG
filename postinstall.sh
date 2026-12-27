@@ -74,7 +74,8 @@ NETZ_BASE="${5:-$LBHOMEDIR}"
 NETZ_PDIR="${3:-wolf_ng}"
 NETZ_CFG="$NETZ_BASE/config/plugins/$NETZ_PDIR"
 wi_hat_inhalt() {
-    [ -f "$1" ] && grep -Eiq '^[[:space:]]*enable[[:space:]]+[01][[:space:]]*$' "$1"
+    [ -f "$1" ] && grep -Eiq '^[[:space:]]*enable[[:space:]]+[01][[:space:]]*$' "$1" \
+        && [ "$(tr -d '\000' < "$1" | wc -c)" -eq "$(wc -c < "$1")" ]
 }
 netz_zurueck() {
     datei=$1; soll=$2
@@ -171,7 +172,7 @@ fi
 WI_MARKE="$NETZ_BASE/data/plugins/$NETZ_PDIR.upgrade_laeuft"
 if [ ! -f "$WI_MARKE" ]; then
     WI_ALT=""
-    for WI_D in wolf_ism8i.conf wolf_stoercodes.csv; do
+    for WI_D in wolf_ism8i.conf wolf_stoercodes.csv wolf_ansage.json; do
         WI_Z="$NETZ_BASE/config/plugins/$NETZ_PDIR.backup.$WI_D"
         [ -f "$WI_Z" ] || continue
         if mv -f "$WI_Z" "$WI_Z.alt" 2>/dev/null; then
@@ -216,6 +217,15 @@ if [ -f "$WI_CSV_Z" ] && [ ! -f "$WI_CSV" ]; then
     else
         echo "<WARNING> wolf_stoercodes.csv liess sich nicht zurueckspielen. Die Sicherung"
         echo "<WARNING> liegt unter $WI_CSV_Z und kann von Hand kopiert werden."
+    fi
+fi
+WI_ANS="$NETZ_CFG/wolf_ansage.json"
+WI_ANS_Z="$NETZ_BASE/config/plugins/$NETZ_PDIR.backup.wolf_ansage.json"
+if [ -s "$WI_ANS_Z" ] && [ ! -s "$WI_ANS" ]; then
+    if cp -p "$WI_ANS_Z" "$WI_ANS" 2>/dev/null && cmp -s "$WI_ANS_Z" "$WI_ANS"; then
+        echo "<OK> wolf_ansage.json aus der Zweitschrift wiederhergestellt."
+    else
+        echo "<WARNING> wolf_ansage.json liess sich nicht zurueckspielen. Die Sicherung liegt unter $WI_ANS_Z."
     fi
 fi
 

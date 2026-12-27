@@ -34,6 +34,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
 require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 3.1.27, Regeln/07)
+require_once __DIR__ . '/gesund.php';
 
 if (!function_exists('wi_e')) {
     /**
@@ -478,6 +479,9 @@ function wi_cfg($cfg, $key, $default = '')
  */
 function wi_config_write($cfg)
 {
+    if (wi_config_heilbar()) {
+        return false;
+    }
     $file = wi_paths()['config'];
     $ordner = dirname($file);
     if (!is_dir($ordner)) {
@@ -595,7 +599,7 @@ function wi_config_vervollstaendigen()
         return array('stand' => 'ohne_datei', 'schluessel' => array());
     }
     $txt = @file_get_contents($file);
-    if (!is_string($txt) || preg_match('/^[ \t]*enable[ \t]+[01][ \t\r]*$/mi', $txt) !== 1) {
+    if (!wi_conf_hat_inhalt($txt) || wi_config_heilbar()) {
         return array('stand' => 'ohne_merkwort', 'schluessel' => array());
     }
     $da = array();
@@ -1698,7 +1702,7 @@ function wi_zweitschrift_ziehen($file)
     }
     clearstatcache(true, $file);
     $inhalt = @file_get_contents($file);
-    if (!is_string($inhalt) || preg_match('/^[ \t]*enable[ \t]+[01][ \t\r]*$/mi', $inhalt) !== 1) {
+    if (!wi_conf_hat_inhalt($inhalt)) {
         wi_oberflaeche_log('<WARNING> Zweitschrift nicht nachgezogen: die Konfiguration traegt keine Zeile "enable 0|1".');
         return false;
     }
@@ -1718,6 +1722,68 @@ function wi_zweitschrift_ziehen($file)
         return false;
     }
     return true;
+}
+
+/** Traegt dieser Text einer wolf_ism8i.conf Einstellungen? Eine Zeile "enable 0|1" und keine Nullbytes. */
+function wi_conf_hat_inhalt($txt)
+{
+    return is_string($txt) && strpos($txt, "\0") === false
+        && preg_match('/^[ \t]*enable[ \t]+[01][ \t\r]*$/mi', $txt) === 1;
+}
+
+/** Stehen in diesem Text nur die Werkseinstellungen? */
+function wi_conf_ist_vorgabe($txt)
+{
+    $v = wi_defaults();
+    foreach (preg_split('/\R/', (string) $txt) as $z) {
+        $f = preg_split('/\s+/', trim($z));
+        if ($f[0] === '' || $f[0][0] === '#') { continue; }
+        $k = strtolower($f[0]);
+        if (count($f) > 2 || !isset($v[$k]) || $v[$k] !== (isset($f[1]) ? $f[1] : '')) { return false; }
+    }
+    return true;
+}
+
+/** Traegt die Einstellungsdatei nichts, nur einen abgeschnittenen Anfang oder nur die Werkseinstellungen, die Zweitschrift
+ *  aber eigene? Dann schreibt nur wi_config_heilen(). */
+function wi_config_heilbar()
+{
+    $file = wi_paths()['config'];
+    $zweit = wi_zweitschrift_pfad();
+    clearstatcache();
+    $roh = is_file($file) ? @file_get_contents($file) : '';
+    $z = $zweit !== '' && is_file($zweit) ? (string) @file_get_contents($zweit) : '';
+    return $roh !== false && wi_conf_hat_inhalt($z)
+        && (!wi_conf_hat_inhalt($roh) || (wi_conf_ist_vorgabe($roh) && !wi_conf_ist_vorgabe($z))
+            || (strlen($roh) < strlen($z) && strncmp($z, $roh, strlen($roh)) === 0));
+}
+
+/**
+ * Fehlende, leere oder beschaedigte Einstellungen aus der Zweitschrift zurueckholen. Nur fuer die Oberflaeche.
+ * Rueckgabe array(lage, pfad): 'nichts', 'geheilt' (pfad: der beiseitegelegte Stand, sonst ''), 'fehler' (pfad: was
+ * sich nicht schreiben liess).
+ */
+function wi_config_heilen()
+{
+    if (!wi_config_heilbar() || wi_upgrade_laeuft()) {
+        return array('nichts', '');
+    }
+    $file = wi_paths()['config'];
+    $zweit = wi_zweitschrift_pfad();
+    $roh = is_file($file) ? (string) @file_get_contents($file) : '';
+    $inhalt = (string) @file_get_contents($zweit);
+    $kaputt = wi_conf_hat_inhalt($roh) || trim((string) preg_replace('/^[ \t]*#.*$/m', '', $roh), " \t\r\n") === ''
+        ? '' : $file . '.kaputt';
+    if ($kaputt !== '' && !wi_datei_ersetzen($kaputt, $roh)) {
+        return array('fehler', $kaputt);
+    }
+    if (!wi_datei_ersetzen($file, $inhalt)) {
+        return array('fehler', $file);
+    }
+    wi_oberflaeche_log('<WARNING> Die Einstellungsdatei ' . $file . ' fehlte, war leer oder beschaedigt oder trug nur die Werkseinstellungen; sie wurde aus der '
+        . 'Zweitschrift ' . basename($zweit) . ' zurueckgeholt.'
+        . ($kaputt !== '' ? ' Der vorherige Stand liegt als ' . basename($kaputt) . ' daneben.' : ''));
+    return array('geheilt', $kaputt);
 }
 
 /** Eine Zeile der Oberflaeche ins Protokoll des Dienstes (Weg wie wi_config_vervollstaendigen()); Namen, nie Werte. */
@@ -1947,13 +2013,16 @@ function wi_einmal_datei()
     return sys_get_temp_dir() . '/wolf_einmal_' . md5(__DIR__) . '.json';
 }
 
-/** JSON unteilbar schreiben: Nebendatei, Rechte VOR dem Inhalt, Laenge pruefen, rename. */
+/** JSON unteilbar schreiben (wi_datei_ersetzen()). */
 function wi_json_schreiben($datei, $daten, $rechte = 0600)
 {
     $js = json_encode($daten);
-    if ($js === false) {
-        return false;
-    }
+    return $js === false ? false : wi_datei_ersetzen($datei, $js, $rechte);
+}
+
+/** Eine Datei unteilbar ersetzen: Nebendatei, Rechte VOR dem Inhalt, Laenge pruefen, rename. */
+function wi_datei_ersetzen($datei, $txt, $rechte = 0600)
+{
     $ordner = dirname($datei);
     if (!is_dir($ordner)) {
         @mkdir($ordner, 0775, true);
@@ -1964,7 +2033,7 @@ function wi_json_schreiben($datei, $daten, $rechte = 0600)
         return false;
     }
     @chmod($tmp, $rechte);
-    $ok = @ftruncate($fh, 0) && @fwrite($fh, $js) === strlen($js);
+    $ok = @ftruncate($fh, 0) && @fwrite($fh, $txt) === strlen($txt);
     @fclose($fh);
     if (!$ok || !@rename($tmp, $datei)) {
         @unlink($tmp);
@@ -2139,7 +2208,7 @@ function wi_gateway_info()
         return null;
     }
     return array(
-        'autostart' => !empty($j['Mqtt']['Gatewayautostart']),
+        'autostart' => gesund_autostart(isset($j['Mqtt']['Gatewayautostart']) ? $j['Mqtt']['Gatewayautostart'] : null),
         'fassung'   => isset($j['Mqtt']['Gatewayversion'])
                        ? (int) $j['Mqtt']['Gatewayversion'] : 0,
     );
@@ -3298,6 +3367,42 @@ function wi_ansage_datei()
     return dirname(wi_paths()['config']) . '/wolf_ansage.json';
 }
 
+/** Die Zweitschrift von wolf_ansage.json, derselbe Name wie in preupgrade.sh und postinstall.sh. */
+function wi_ansage_zweit()
+{
+    $p = wi_paths();
+    return $p['home'] !== '' ? $p['home'] . '/config/plugins/' . $p['plugin'] . '.backup.wolf_ansage.json' : '';
+}
+
+/** Fehlt wolf_ansage.json oder ist sie leer oder beschaedigt, waehrend die Zweitschrift Einstellungen traegt? */
+function wi_ansage_heilbar()
+{
+    $traegt = function ($f) {
+        $d = $f !== '' && is_file($f) ? json_decode((string) @file_get_contents($f), true) : null;
+        return is_array($d) && $d;
+    };
+    return !$traegt(wi_ansage_datei()) && $traegt(wi_ansage_zweit());
+}
+
+/** wolf_ansage.json aus der Zweitschrift zurueckholen. Nur fuer die Oberflaeche; Rueckgabe wie wi_config_heilen(). */
+function wi_ansage_heilen()
+{
+    if (!wi_ansage_heilbar() || wi_upgrade_laeuft()) {
+        return array('nichts', '');
+    }
+    $datei = wi_ansage_datei();
+    $roh = is_file($datei) ? trim((string) @file_get_contents($datei), " \t\r\n\0") : '';
+    $kaputt = $roh === '' || $roh === '{}' || $roh === '[]' ? '' : $datei . '.kaputt';
+    if ($kaputt !== '' && !wi_datei_ersetzen($kaputt, $roh)) {
+        return array('fehler', $kaputt);
+    }
+    if (!wi_datei_ersetzen($datei, (string) @file_get_contents(wi_ansage_zweit()))) {
+        return array('fehler', $datei);
+    }
+    wi_oberflaeche_log('<WARNING> wolf_ansage.json fehlte, war leer oder beschaedigt; sie wurde aus der Zweitschrift zurueckgeholt.');
+    return array('geheilt', $kaputt);
+}
+
 /** Ist die Datei da, aber nicht lesbar (kein JSON-Objekt)? Fuer den Reiter Test. */
 function wi_ansage_datei_kaputt()
 {
@@ -3336,16 +3441,22 @@ function wi_ansage_lesen()
     return $a;
 }
 
-/** Schreiben: unteilbar, 0600 (die Datei traegt die Sprechtoken). */
+/** Schreiben: unteilbar, 0600 (die Datei traegt die Sprechtoken); die Zweitschrift folgt. Einen verlorenen Stand holt
+ *  zuerst wi_ansage_heilen() zurueck, sonst ueberschrieben ihn die Vorgaben. */
 function wi_ansage_schreiben($a)
 {
+    if (wi_ansage_heilbar()) { return false; }
     $aus = array('tts' => $a['tts'], 'ansage_regeln' => isset($a['ansage_regeln']) ? $a['ansage_regeln'] : array(), 'ansage_token_herkunft' => isset($a['ansage_token_herkunft']) ? $a['ansage_token_herkunft'] : array());
     foreach (wi_ansage_anlaesse() as $n) {
         $aus[$n] = (string) $a[$n];
     }
     if (isset($a['meldung'])) { $aus['meldung'] = $a['meldung']; }     // 3.1.27
     if (isset($a['schaubild'])) { $aus['schaubild'] = $a['schaubild']; }
-    return wi_json_schreiben(wi_ansage_datei(), $aus, 0600);
+    if (!wi_json_schreiben(wi_ansage_datei(), $aus, 0600)) { return false; }
+    if (wi_ansage_zweit() !== '' && !wi_json_schreiben(wi_ansage_zweit(), $aus, 0600)) {
+        wi_oberflaeche_log('<WARNING> Zweitschrift ' . basename(wi_ansage_zweit()) . ' liess sich nicht schreiben.');
+    }
+    return true;
 }
 
 /** Der Block tts, vervollstaendigt. */
@@ -4047,74 +4158,16 @@ function wi_mqtt_namen($cfg)
 
 /* ---------------- Gateway V2: Selbsttest der Haken (Nachtwelle N6, 3.1.13) ---------------- */
 
-/**
- * Die Abos des MQTT-Gateways V2 aus config/system/subscriptions.json (Subscriptions[].Id je Thema, Noncached):
- * array(Thema => Noncached ja/nein), null = nicht lesbar. Form wie MGiSmart 1.1.28 mg_v2_abos() und Govee 0.9.30
- * gv_mqtt_v2_haken_lage(); die Datei liest wi_v2_haken_lage().
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function wi_v2_abos($daten)
 {
-    if (!is_array($daten)) {
-        return null;
-    }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
-        }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) {
-            continue;
-        }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = $e[$k];
-                break;
-            }
-        }
-        if ($id === '') {
-            continue;
-        }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
-/**
- * Soll gegen Ist, rein (liest nichts): array(1|0, fehlt[], noncached_fehlt[], noncached_zu_viel[], angehakt, soll).
- * Soll je Zeile array('thema' => volles Thema, 'name' => Gateway-Name, 'noncached' => bool). Noncached wird in
- * beide Richtungen verglichen: fehlt es, reicht das Gateway einen gleichen Wert nicht weiter; steht es zu viel, geht
- * jeder Wert erneut an den Miniserver.
- */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function wi_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc_fehlt = array();
-    $nc_zuviel = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ($e['noncached'] && !$abo[$e['thema']]) {
-            $nc_fehlt[] = $e['name'];
-        } elseif (!$e['noncached'] && $abo[$e['thema']]) {
-            $nc_zuviel[] = $e['name'];
-        }
-    }
-    return array(($fehlt || $nc_fehlt || $nc_zuviel) ? 0 : 1, $fehlt, $nc_fehlt, $nc_zuviel, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**
@@ -4174,6 +4227,74 @@ function wi_v2_haken_lage($cfg)
         $txt .= ' ' . sprintf(wi_t('PZ.V2_NC_ZUVIEL'), implode(', ', $nc_zuviel));
     }
     return array($ok, $txt);
+}
+
+/** Laufzeit eines Prozesses in s aus /proc (Startzeit in Hundertstelsekunden seit dem Hochfahren), -1 = unbekannt. */
+function wi_prozess_laufzeit($pid)
+{
+    $s = $pid > 0 ? (string) @file_get_contents('/proc/' . (int) $pid . '/stat') : '';
+    $f = $s !== '' ? explode(' ', trim(substr($s, (int) strrpos($s, ')') + 1))) : array();
+    $auf = gesund_laufzeit();
+    return $auf >= 0 && isset($f[19]) ? max(0, $auf - (int) ($f[19] / 100)) : -1;
+}
+
+/** Die Fakten fuer den Healthcheck (gesund.php); schreibt nichts. */
+function wi_gesund_lage()
+{
+    $cfg = wi_config_read();
+    $datei = wi_paths()['config'];
+    $roh = is_file($datei) ? trim((string) @file_get_contents($datei)) : '';
+    $heilbar = wi_config_heilbar();
+    $kaputt = $heilbar || ($roh !== '' && !wi_conf_hat_inhalt($roh));
+    $an = wi_cfg($cfg, 'enable', '0') === '1';
+    $zu = wi_zustand();
+    /* Nicht wi_zustand_alter(): das Abbild wird auch geschrieben, wenn nur ein Befehl ankam. */
+    $letzt = 0;
+    foreach (isset($zu['werte']) && is_array($zu['werte']) ? $zu['werte'] : array() as $w) {
+        if (is_array($w) && isset($w['t'])) { $letzt = max($letzt, (int) $w['t']); }
+    }
+    $alter = $letzt > 0 ? max(0, time() - $letzt) : -1;
+    $mqtt = wi_cfg($cfg, 'mqtt', '0') === '1';
+    $b = array($heilbar ? array(3, gesund_t('KONFIG_FEHLT')) : gesund_b_konfig($kaputt));
+    if (!$an) {
+        $b[] = $kaputt ? null : ($zu === null ? gesund_b_einrichten() : gesund_b_aus());
+    } else {
+        $pid = wi_ism8i_pid();
+        $laeuft = !is_dir('/proc') || $pid > 0 || wi_server_pid() > 0;
+        $b[] = gesund_b_dienst(true, $laeuft);
+        if ($laeuft) {
+            $seit = wi_prozess_laufzeit($pid);
+            if (!empty($zu['online'])) {
+                $b[] = gesund_b_alter('WERTE', $alter, 86400, 4 * wi_ansage_ausfall_grenze(), $seit);
+            } else {
+                $x = gesund_b_alter('WERTE', $alter, wi_ansage_ausfall_grenze(), null, $seit);
+                $b[] = $x;
+                if ($x) { $b[] = array($x[0], wi_t('GESUND.GETRENNT')); }
+            }
+            $fv = wi_fw_verdacht();
+            $fw = wi_cfg($cfg, 'fw_version', '1.8');
+            if ($fv && $fv['fw'] !== $fw) {
+                $b[] = array(4, sprintf(wi_t('GESUND.FIRMWARE'), $fw, $fv['anzahl'])
+                    . ($fv['fw'] !== '' ? ' ' . sprintf(wi_t('GESUND.FIRMWARE_TIPP'), $fv['fw']) : ''));
+            }
+        }
+        if (!$mqtt && wi_cfg($cfg, 'output', 'none') === 'none') { $b[] = array(6, wi_t('GESUND.AUSGABE')); }
+        if (wi_cfg($cfg, 'sg_ein', '0') === '1') {
+            require_once __DIR__ . '/wi_sg.php';
+            $sg = wi_sg_lage($cfg);
+            $dimm = wi_cfg($cfg, 'sg_14a', '0') === '1';
+            $auf = gesund_laufzeit();
+            $stufe = $auf >= 0 && $auf < GESUND_HOCHFAHREN ? 6 : 4;
+            if ($sg['fehlt']) { $b[] = array(4, sprintf(wi_t('GESUND.PUNKTE'), wi_cfg($cfg, 'fw_version', '1.8'))); }
+            if ((wi_cfg($cfg, 'sg_quelle', 'aus') !== 'aus' || !$dimm)
+                    && (!$sg['preise'] || max(array_keys($sg['preise'])) + 3600 <= time())) {
+                $b[] = array($stufe, wi_t('GESUND.PREISE'));
+            }
+            if ($dimm && $sg['dimmen'] === null) { $b[] = array($stufe, wi_t('GESUND.DIMMSIGNAL')); }
+        }
+    }
+    return array('bereit' => $an, 'befunde' => $b, 'gut' => gesund_gut('WERTE', $alter),
+        'mqtt' => $mqtt ? 'broker' : '', 'haken' => $mqtt ? wi_v2_haken_soll($cfg) : null);
 }
 
 /**

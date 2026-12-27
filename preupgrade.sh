@@ -31,6 +31,8 @@
 # [upgrade_daten] upgrade_daten.sh (neben diesem Skript) den ganzen Datenordner.
 UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
 [ -f "$(dirname "$0")/upgrade_daten.sh" ] || { echo "<FAIL> Der Baustein upgrade_daten.sh fehlt neben $(basename "$0") - das Paket ist unvollstaendig, nichts angefasst."; exit 2; }
+# [upgrade_daten] Einstellungen und Dienstmerker festhalten; nach einem abgebrochenen Update zuerst dessen Stand herstellen.
+. "$(dirname "$0")/upgrade_daten.sh" && upgrade_daten_anfang "$UPGD_ORDNER" "$UPGD_WURZEL" "$(dirname "$0")"
 
 COMMAND=$0    # Zero argument is shell command
 PTEMPDIR=$1   # First argument is temp folder during install
@@ -71,6 +73,8 @@ if [ -z "$WI_BASE" ] || [ ! -d "$WI_BASE/config/plugins" ] || [ ! -d "$WI_BASE/d
     exit 2
 fi
 WI_MARKE="$WI_BASE/data/plugins/$WI_PDIR.upgrade_laeuft"
+WI_MARKE_VORHER=""
+[ -f "$WI_MARKE" ] && WI_MARKE_VORHER=1
 date +%s > "$WI_MARKE" 2>/dev/null
 if [ -s "$WI_MARKE" ]; then
     echo "<OK> Dienststart bis zum Ende der Installation gesperrt."
@@ -127,7 +131,19 @@ fi
 # der Dienst und daemon/daemon lesen. Dieselbe Regel steht in postinstall.sh
 # und postupgrade.sh.
 wi_hat_inhalt() {
-    [ -f "$1" ] && grep -Eiq '^[[:space:]]*enable[[:space:]]+[01][[:space:]]*$' "$1"
+    [ -f "$1" ] && grep -Eiq '^[[:space:]]*enable[[:space:]]+[01][[:space:]]*$' "$1" \
+        && [ "$(tr -d '\000' < "$1" | wc -c)" -eq "$(wc -c < "$1")" ]
+}
+# Abgeschnitten: $1 ist der blosse Anfang von $2?
+wi_anfang() {
+    [ -s "$1" ] && [ -f "$2" ] || return 1
+    wi_n=$(wc -c < "$1" | tr -d ' ')
+    [ "$wi_n" -lt "$(wc -c < "$2" | tr -d ' ')" ] && cmp -s -n "$wi_n" "$1" "$2"
+}
+# Stehen in $1 nur Zeilen, die wortgleich auch in der mitgelieferten Datei $2 stehen?
+wi_ist_vorgabe() {
+    [ -s "$1" ] && [ -s "$2" ] || return 1
+    ! grep -Ev '^[[:space:]]*(#|$)' "$1" | grep -qvxFf "$2"
 }
 
 # Combine them with /etc/environment
@@ -217,7 +233,18 @@ NETZ_BASE="$WI_BASE"
 NETZ_PDIR="$WI_PDIR"
 NETZ_CFG="$NETZ_BASE/config/plugins/$NETZ_PDIR"
 NETZ_ZWEIT="$NETZ_BASE/config/plugins/$NETZ_PDIR.backup.wolf_ism8i.conf"
-if wi_hat_inhalt "$NETZ_CFG/wolf_ism8i.conf"; then
+# Nach einem abgebrochenen Update liegt dort die mitgelieferte Datei; sie ersetzt eine Zweitschrift mit eigenen Angaben nicht.
+WI_WERK="${PTEMPPATH:-$(pwd)}/config/wolf_ism8i.conf"
+# Bis 3.1.21 folgte die Zweitschrift dem Speichern nicht; dort gilt die lesbare Datei, auch wenn sie nur Werkswerte traegt.
+WI_FOLGT=1
+WI_LIB="$NETZ_BASE/webfrontend/htmlauth/plugins/$NETZ_PDIR/wi_lib.php"
+if [ -z "$WI_MARKE_VORHER" ] && [ -f "$WI_LIB" ] && ! grep -q 'function wi_zweitschrift_ziehen' "$WI_LIB"; then WI_FOLGT=0; fi
+if wi_hat_inhalt "$NETZ_CFG/wolf_ism8i.conf" && wi_hat_inhalt "$NETZ_ZWEIT" \
+        && wi_anfang "$NETZ_CFG/wolf_ism8i.conf" "$NETZ_ZWEIT"; then
+    mv -f "$SICHERUNG/wolf_ism8i.conf" "$SICHERUNG/wolf_ism8i.conf.kaputt" 2>/dev/null
+    echo "<WARNING> wolf_ism8i.conf ist abgeschnitten - nach dem Update gilt der Stand der Zweitschrift."
+elif wi_hat_inhalt "$NETZ_CFG/wolf_ism8i.conf" && ! { [ "$WI_FOLGT" = 1 ] && wi_ist_vorgabe "$NETZ_CFG/wolf_ism8i.conf" "$WI_WERK" \
+        && wi_hat_inhalt "$NETZ_ZWEIT" && ! wi_ist_vorgabe "$NETZ_ZWEIT" "$WI_WERK"; }; then
     if zs_hinlegen "$NETZ_CFG/wolf_ism8i.conf" "$NETZ_ZWEIT" 600; then
         echo "<INFO> Zweitschrift der Einstellungen angelegt."
     else
@@ -225,7 +252,7 @@ if wi_hat_inhalt "$NETZ_CFG/wolf_ism8i.conf"; then
         ZS_FEHL="$ZS_FEHL wolf_ism8i.conf"
     fi
 else
-    echo "<WARNING> $NETZ_CFG/wolf_ism8i.conf fehlt oder traegt keinen Inhalt -"
+    echo "<WARNING> $NETZ_CFG/wolf_ism8i.conf fehlt oder traegt keine eigenen Einstellungen -"
     echo "<WARNING> die vorhandene Zweitschrift bleibt unveraendert."
 fi
 
@@ -245,6 +272,19 @@ if [ -f "$NETZ_CFG/wolf_stoercodes.csv" ]; then
     fi
 elif [ -f "$WI_CSV_Z" ]; then
     rm -f "$WI_CSV_Z" && echo "<INFO> Alte Zweitschrift der Stoercodetabelle entfernt - es gibt keine eigene Tabelle mehr."
+fi
+# Sprachausgabe, Meldungen und Schaubild. Eine leere oder beschaedigte Datei verdraengt die Zweitschrift nicht.
+wi_json_ganz() {
+    [ -s "$1" ] && php -r '$d = json_decode((string) @file_get_contents($argv[1]), true); exit(is_array($d) && $d ? 0 : 1);' -- "$1" 2>/dev/null
+}
+WI_ANS="$NETZ_CFG/wolf_ansage.json"
+WI_ANS_Z="$NETZ_BASE/config/plugins/$NETZ_PDIR.backup.wolf_ansage.json"
+if wi_json_ganz "$WI_ANS"; then
+    zs_hinlegen "$WI_ANS" "$WI_ANS_Z" 600 || ZS_FEHL="$ZS_FEHL wolf_ansage.json"
+elif wi_json_ganz "$WI_ANS_Z"; then
+    [ -s "$SICHERUNG/wolf_ansage.json" ] && mv -f "$SICHERUNG/wolf_ansage.json" "$SICHERUNG/wolf_ansage.json.kaputt" 2>/dev/null
+    rm -f "$SICHERUNG/wolf_ansage.json"
+    echo "<WARNING> wolf_ansage.json fehlt, ist leer oder beschaedigt - nach dem Update gilt der Stand der Zweitschrift."
 fi
 
 zs_schluss

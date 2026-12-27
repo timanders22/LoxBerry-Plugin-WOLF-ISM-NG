@@ -10,6 +10,16 @@ Plugins dieses Hauses an den Loxone Music Server, MusicServer4Home, eine
 eigene Adressvorlage, Alexa-NG oder Google-Lautsprecher (seit 3.1.8, ab Werk
 aus; Adresse und Vorlage nur im Heimnetz, die Sprechtoken in keiner Sicherung).
 
+## Neu in 3.1.31
+
+- **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird: ob der Dienst läuft, ob das ISM8 verbunden ist, wie alt der letzte Wert ist, ob die eingestellte Firmware zu den Telegrammen passt und, falls SG Ready eingeschaltet ist, ob Strompreise und Dimmsignal vorliegen. Zu sehen ist das in LoxBerry unter *Healthcheck*.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- Fehlt die Einstellungsdatei oder ist sie leer oder beschädigt, etwa nach einem Stromausfall, holt das Öffnen der Plugin-Seite die Einstellungen aus der Zweitschrift zurück und sagt es. Bisher zeigte die Seite dann die Werkseinstellungen, und das nächste Speichern überschrieb damit auch die Zweitschrift. Auch eine abgeschnittene Datei wird erkannt, und eine Aktualisierung übernimmt sie nicht mehr in die Zweitschrift.
+- Auch die Einstellungen der Sprachausgabe, der Meldungen an SignalBot und des Schaubilds (`wolf_ansage.json`) haben jetzt eine Zweitschrift. Sie gingen bisher verloren, wenn `wolf_ism8i.conf` bei einer Aktualisierung leer oder beschädigt war.
+- Bricht eine Aktualisierung ab, liegen danach die mitgelieferten Werkseinstellungen im Konfigurationsordner. Das Plugin erkennt das jetzt und holt die eigenen Einstellungen aus der Zweitschrift zurück. Bisher galten dann die Werkseinstellungen.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
+
 ## Neu in 3.1.30
 
 - **Neuer Reiter „Schaubild“:** Er zeigt die gemeldeten Temperaturen mit ihren Sollwerten, je Heizkreis Programm, Sollwertkorrektur und Warmwasser und darunter den Strompreis mit den geplanten Ladefenstern. Die Werte der Heizkreise lassen sich dort erst schreiben, wenn „Regler im Schaubild dürfen schalten“ angehakt ist (ab Werk aus); der Probelauf zeigt vorher, was gesendet würde, und darunter stehen die letzten 20 Befehle.

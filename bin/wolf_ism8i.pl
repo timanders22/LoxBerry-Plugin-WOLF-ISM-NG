@@ -73,6 +73,7 @@ sub max($$);
 sub getFhemFriendly($);
 sub decodeTelegram($);
 sub loadConfig;
+sub konfig_hat_inhalt($);
 sub schreibe_zustand;
 sub js_str;
 sub loadDatenpunkte;
@@ -2035,6 +2036,16 @@ sub schreibe_zustand
    $zustand_letzt = $jetzt;
 }
 
+# Dieselbe Regel wie wi_conf_hat_inhalt() in wi_lib.php.
+sub konfig_hat_inhalt($)
+{
+   my ($datei) = @_;
+   open(my $fh, '<:raw', $datei) or return 0;
+   my $text = do { local $/; <$fh> };
+   close $fh;
+   return (defined $text and $text !~ /\0/ and $text =~ /^[ \t]*enable[ \t]+[01][ \t\r]*$/mi) ? 1 : 0;
+}
+
 sub loadConfig
 #Config Datei laden und Werte zwischenspeichern. Wenn keine Config Datei vorhanden ist wird eine angelegt.
 #Wenn die Werte in der Config nicht den Vorgaben entsprechen, dann werden die Standardwerte genommen.
@@ -2065,7 +2076,13 @@ sub loadConfig
 #
 {
    my $file = $lbpconfigdir."/wolf_ism8i.conf";
+   my $zweit = $lbpconfigdir.".backup.wolf_ism8i.conf";
    LOGINF("Reading Config:");
+   if (!konfig_hat_inhalt($file) and konfig_hat_inhalt($zweit)) {
+      LOGWARN("   Config file '$file' missing, empty or damaged - using the second copy '$zweit'. "
+            . "Nothing is written; opening the plugin page restores the file.");
+      $file = $zweit;
+   }
    if (-e $file) {
 	  my $data;
       open($data, '<:encoding(UTF-8)', $file) or die "Could not open '$file' $!\n";

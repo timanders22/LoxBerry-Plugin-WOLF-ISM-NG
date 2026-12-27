@@ -95,6 +95,13 @@ if (wi_upgrade_laeuft()) {
     exit;
 }
 
+/* Vor jedem Lesen, Ergaenzen und Speichern der Einstellungen. */
+list($wi_heilung, $wi_heilung_pfad) = wi_config_heilen();
+if ($wi_heilung !== 'fehler') {
+    list($wi_h2, $wi_h2p) = wi_ansage_heilen();
+    if ($wi_h2 !== 'nichts') { list($wi_heilung, $wi_heilung_pfad) = array($wi_h2, $wi_h2p !== '' ? $wi_h2p : $wi_heilung_pfad); }
+}
+
 $wi_saved = false;
 $wi_gut = '';
 $wi_error = '';
@@ -779,6 +786,13 @@ if ($wi_post && isset($_POST['save_ansage'])) {
     } else {
         $wi_error = sprintf(wi_t('MELDUNG.SCHREIBFEHLER'), wi_e(wi_ansage_datei()));
     }
+}
+
+if ($wi_heilung === 'geheilt') {
+    $wi_hinweise[] = wi_e(wi_t('MELDUNG.ZWEIT_GEHEILT')
+        . ($wi_heilung_pfad !== '' ? ' ' . sprintf(wi_t('MELDUNG.ZWEIT_KAPUTT'), $wi_heilung_pfad) : ''));
+} elseif ($wi_heilung === 'fehler') {
+    $wi_hinweise[] = wi_e(sprintf(wi_t('MELDUNG.ZWEIT_FEHLER'), $wi_heilung_pfad));
 }
 
 /* ============ Umleitung (PRG, Bauliste O1) ============
