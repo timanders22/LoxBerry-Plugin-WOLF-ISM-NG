@@ -836,6 +836,9 @@ function wi_zustand()
     }
     $z = null;
     $f = wi_zustand_datei();
+    if (is_file(meld_merker_ersatz($f))) {
+        $f = meld_merker_ersatz($f);
+    }
     if (!is_file($f)) {
         return $z;
     }
@@ -2698,6 +2701,9 @@ function wi_alter_text($s)
 function wi_dienst_uebernehmen($neu, $vorher)
 {
     if (wi_cfg($neu, 'enable', '0') !== '1') {
+        if (wi_ansage_stand_datei() !== '') {     // ausgeschaltet: Stoerung und Ausfall gelten beim Einschalten wieder als neu
+            meld_merker_schreiben(wi_ansage_stand_datei(), json_encode(array_diff_key(wi_ansage_stand_lesen(), array('stoerung' => 1, 'ausfall' => 1))), 0600);
+        }
         return trim(wi_server('stop'));
     }
     $pid = wi_ism8i_pid();
@@ -3283,6 +3289,12 @@ function wi_ansage_ausfall_grenze()
     return 900;
 }
 
+/** Laenger (s) als zwei Takte samt Nachlauf stand der Takt still: LoxBerry aus, Aktualisierung oder Plugin aus. */
+function wi_ansage_luecke()
+{
+    return 660;
+}
+
 /** Erlaubte Ausgabearten. Nicht 'audioserver' - Loxone holt hier keinen Text ab. 'sonos4lox' und 'sonox' seit
  *  3.1.13 (Nachtwelle N6, Entscheidung Pflegewelle 22), an dieser Linie ungemessen (kein Sonos im Haus). */
 function wi_ansage_modi()
@@ -3508,19 +3520,12 @@ function wi_ansage_warte($fn)
 {
     $d = wi_ansage_ordner();
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -3616,11 +3621,11 @@ function wi_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function wi_ansage_senden($jetzt = null)
+function wi_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = wi_ansage_ordner();
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = wi_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -3629,6 +3634,7 @@ function wi_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= WI_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = wi_ansage_lesen();
         wi_ansage_token_pflegen($conf);
@@ -3642,12 +3648,14 @@ function wi_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { wi_ansage_zeile('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             wi_ansage_zeile('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && wi_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { wi_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
@@ -3717,7 +3725,7 @@ function wi_ansage_stand_datei()
 function wi_ansage_stand_lesen()
 {
     $f = wi_ansage_stand_datei();
-    $d = ($f !== '' && is_file($f)) ? json_decode((string) @file_get_contents($f), true) : null;
+    $d = $f !== '' ? json_decode(meld_merker_lesen($f), true) : null;
     if (!is_array($d)) {
         $d = array();
     }
@@ -3814,11 +3822,20 @@ function wi_ansage_text_ausfall($grund, $sekunden)
                                             : 'SPRACHAUSGABE.S_AUSFALL_VERBINDUNG'), $min);
 }
 
+/** Ist der Haken gesetzt und die Stoerung seit $seit unter einem der Schluessel wirklich angesagt worden? */
+function wi_ansage_schon($anlass, array $schluessel, $seit, $a)
+{
+    if (!isset($a[$anlass]) || (string) $a[$anlass] !== '1') { return false; }
+    foreach ($schluessel as $s) {
+        if (ansage_gesprochen($s, $seit, wi_tts(), wi_ansage_k())) { return true; }
+    }
+    return false;
+}
+
 /**
  * Ein Takt (bin/wolf_ansage.php --einmal, alle fuenf Minuten aus cron.05min).
- * Die Flanken werden immer fortgeschrieben - auch bei ausgeschalteter
- * Ausgabe oder abgewaehltem Anlass; gesprochen wird nur, wenn beides an ist.
- * Wer einschaltet, hoert also den NAECHSTEN Eintritt, nicht einen alten.
+ * Ein Anlass ohne eingeschalteten Weg wird still zurueckgesetzt; haelt die
+ * Stoerung beim Einschalten noch an, gilt sie als neu und wird einmal gemeldet.
  * Rueckgabe: die Protokollzeilen (Kurzform, ohne Text und Token).
  */
 function wi_ansage_takt($jetzt = null)
@@ -3839,8 +3856,8 @@ function wi_ansage_takt($jetzt = null)
      * nicht bestaetigt - sonst verschwiege ein Neustart des LoxBerry mit
      * totem ISM8 den Ausfall. Ohne /proc (kein Geraet) gibt es keine PID. */
     $zstart = (is_array($zu) && isset($zu['start'])) ? (int) $zu['start'] : 0;
-    if ($pid > 0 && isset($st['pid']) && (int) $st['pid'] !== $pid
-        && isset($st['start']) && (int) $st['start'] === $zstart) {
+    $neustart = $pid > 0 && isset($st['pid']) && (int) $st['pid'] !== $pid;
+    if ($neustart && isset($st['start']) && (int) $st['start'] === $zstart) {
         $st['veraltet'] = $zstart;
     }
     if (isset($st['veraltet']) && (int) $st['veraltet'] !== $zstart) {
@@ -3852,50 +3869,64 @@ function wi_ansage_takt($jetzt = null)
     $st['start'] = $zstart;
     $lage = wi_ansage_lage(isset($st['veraltet']) ? null : $zu,
                            wi_datenpunkte(wi_cfg($cfg, 'fw_version', '1.8')), $dienst);
-    $sagen = array();
+    /* Ohne eingeschalteten Weg gilt eine Stoerung beim Einschalten wieder als neu, ausser sie ist schon angesagt und gerade hoert niemand. */
+    $will = wi_meld_will('stoerung', $a);
+    foreach ($will ? array() : $st['stoerung'] as $k => $seit) {
+        if (!wi_ansage_schon('stoerung', array('stoerung|' . $k, 'stoerung'), $seit, $a)) { unset($st['stoerung'][$k]); }
+    }
+    if (!wi_meld_will('ausfall', $a) && (empty($st['ausfall']['gemeldet']) || !wi_ansage_schon('ausfall', array('ausfall'), $st['ausfall']['gemeldet'], $a))) {
+        $lage['ausfall'] = '';
+    }
 
-    $neu = array();
+    $stand = array('ausfall' => empty($st['ausfall']['gemeldet']) ? 0 : 1);
     foreach ($lage['stoerung'] as $id => $s) {
         $k = (string) $id;
-        if ($s['aktiv'] === true) {
-            if (!isset($st['stoerung'][$k])) {
-                $st['stoerung'][$k] = $jetzt;
-                $neu[] = $s;
-            }
-        } elseif ($s['aktiv'] === false) {
+        if ($s['aktiv'] === true && ($will || isset($st['stoerung'][$k]))) {
+            $stand['stoerung|' . $k] = isset($st['stoerung'][$k]) ? 1 : 2;
+            $st['stoerung'] += array($k => $jetzt);
+        } elseif ($s['aktiv'] !== null) {
+            $stand['stoerung|' . $k] = 0;
             unset($st['stoerung'][$k]);
         }
     }
-    if ($neu) {
-        $sagen['stoerung'] = wi_ansage_text_stoerung($neu, $lage['code']);
-    }
 
     if ($lage['ausfall'] === '') {
+        $stand['ausfall'] = 0;
         unset($st['ausfall']);
     } elseif (!isset($st['ausfall']['seit'])) {
-        $st['ausfall'] = array('seit' => $jetzt, 'gemeldet' => 0);
-    } elseif ((int) $st['ausfall']['gemeldet'] === 0
-              && $jetzt - (int) $st['ausfall']['seit'] >= wi_ansage_ausfall_grenze()) {
-        $st['ausfall']['gemeldet'] = $jetzt;
-        $sagen['ausfall'] = wi_ansage_text_ausfall($lage['ausfall'], $jetzt - (int) $st['ausfall']['seit']);
+        $st['ausfall'] = array('seit' => $jetzt, 'gemeldet' => 0, 'takt' => $jetzt);
+    } elseif ((int) $st['ausfall']['gemeldet'] === 0) {
+        /* Es zaehlt nur beobachtete Zeit. Ein Neustart des Dienstes setzt die Frist nur einmal zurueck, sonst
+         * verschwiege ein Dienst, der immer wieder abstuerzt, den Ausfall. */
+        $pause = $jetzt - (isset($st['ausfall']['takt']) ? (int) $st['ausfall']['takt'] : 0);
+        if ($pause < 0 || $pause > wi_ansage_luecke() || ($neustart && empty($st['ausfall']['neustart']))) {
+            $st['ausfall']['seit'] = $jetzt;
+        }
+        if ($neustart) {
+            $st['ausfall']['neustart'] = 1;
+        }
+        $st['ausfall']['takt'] = $jetzt;
+        if ($jetzt - (int) $st['ausfall']['seit'] >= wi_ansage_ausfall_grenze()) {
+            $st['ausfall']['gemeldet'] = $jetzt;
+            $stand['ausfall'] = 2;
+        }
     }
 
-    if (json_encode($st) !== $vorher) {
-        $f = wi_ansage_stand_datei();
-        if ($f !== '') {
-            wi_json_schreiben($f, $st, 0600);
-        }
+    if (json_encode($st) !== $vorher && wi_ansage_stand_datei() !== '') {
+        meld_merker_schreiben(wi_ansage_stand_datei(), json_encode($st), 0600);
     }
 
     /* 3.1.14: Sperre, Nachtruhe und Schalter stehen im Stamm, gesprochen wird in einem eigenen Vorgang. Die Stoerung der Heizung spricht auch nachts, der Ausfall nicht. */
     $zeilen = array();
-    $an = wi_ansage_an();
     $legen = array();
-    foreach ($sagen as $anlass => $text) {
-        if (!wi_meld_will($anlass, $a)) {     // 3.1.27: Ansage (Ausgabeart und Haken) oder Meldung an SignalBot
+    foreach ($stand as $anlass => $s) {
+        $weg = wi_meld_nachholen($anlass, $s, $jetzt);
+        if ($s !== 2 && $weg === '') {
             continue;
         }
-        $legen[] = array('schluessel' => $anlass, 'text' => $text, 'dringend' => $anlass === 'stoerung');
+        $text = $anlass === 'ausfall' ? wi_ansage_text_ausfall($lage['ausfall'], $jetzt - (int) $st['ausfall']['seit'])
+              : wi_ansage_text_stoerung(array($lage['stoerung'][(int) substr($anlass, 9)]), $lage['code']);
+        $legen[] = array('schluessel' => $anlass, 'text' => $text, 'dringend' => $anlass !== 'ausfall') + ($weg !== '' ? array('weg' => $weg) : array());
         $zeilen[] = array('INFO', $anlass . ': hingelegt');
     }
     if ($legen) {
@@ -4819,7 +4850,7 @@ if (!function_exists('wi_meld_block')) {
  *
  * Auftrag des Hausherrn 23.11.2026, Entscheidungen 23./24.11.2026: dieselben Anlaesse wie die Ansage, eigener Haken je
  * Anlass, ab Werk aus; Sperre, Bremse und Versand im Modul. Die Erkennung laeuft auch ohne Ausgabeart, wenn eine Meldung
- * eingeschaltet ist (wi_meld_aktiv()), und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will
+ * eingeschaltet ist, und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will
  * (wi_meld_will()); der Sender trennt die Wege wieder (wi_meld_nur_ansage()).
  */
 
@@ -4840,7 +4871,7 @@ function wi_ansage_anlass_sprache($a, $cfg = null)
 {
     if ($cfg === null) { $cfg = wi_ansage_lesen(); }
     return in_array((string) $a, wi_ansage_anlaesse(), true) && is_array($cfg) && isset($cfg[$a])
-        && (string) $cfg[$a] === '1' && wi_ansage_an();
+        && (string) $cfg[$a] === '1' && ansage_hoerbar(wi_tts(), wi_ansage_regeln($cfg), wi_ansage_k());
 }
 
 /** Der wirksame Block 'meldung' fuer den Betrieb (ungueltig gespeichert gilt als aus und wird im Formular genannt). */
@@ -4859,12 +4890,6 @@ function wi_meld_bean($cfg = null)
     return $f;
 }
 
-/** Ist irgendein Anlass zur Meldung eingeschaltet? Dann laeuft die Erkennung auch ohne Ausgabeart. */
-function wi_meld_aktiv($cfg = null)
-{
-    return meld_irgendein_an(wi_meld_block($cfg));
-}
-
 /** Will die Ansage ODER die Meldung diesen Anlass? */
 function wi_meld_will($a, $cfg = null)
 {
@@ -4876,6 +4901,19 @@ function wi_meld_will($a, $cfg = null)
 function wi_meld_k()
 {
     return wi_ansage_k();
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function wi_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = wi_ansage_ordner();
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = wi_ansage_lesen();
+        $a = strtok($s, '|');
+        return array('block' => wi_meld_block($c), 'm' => wi_meld_block($c)['sperre_min'], 'a' => wi_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'ansage' => wi_ansage_anlass_sprache($a, $c));
+    });
 }
 
 /** Fuer die Ansage nur Eintraege, deren Ansage-Haken gesetzt ist; ein Eintrag ohne bekannten Anlass bleibt wie bisher. */

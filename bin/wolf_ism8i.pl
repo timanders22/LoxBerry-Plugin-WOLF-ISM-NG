@@ -201,6 +201,7 @@ my %PLAUSIBEL = (
 my %zustand;              # DP-Kennung => [Geraet, Name, Wert, Einheit, Zeit]
 my $zustand_schmutzig = 0;
 my $zustand_letzt = 0;
+my $zustand_gemeldet = 0;
 my %zaehler = (
     telegramme   => 0,   # angenommene Rahmen
     datenpunkte  => 0,   # darin ausgewertete Datenpunkte
@@ -1979,61 +1980,71 @@ sub schreibe_zustand
 #
 # Geschrieben wird daneben und dann umbenannt - rename ist im selben
 # Dateisystem unteilbar. Ohne das kann die Oberflaeche eine halb
-# geschriebene Datei lesen und zeigt dann gar nichts an.
+# geschriebene Datei lesen und zeigt dann gar nichts an. Laesst sich der
+# Datenordner nicht beschreiben, fuehrt der Ersatz aus meld_merker_ersatz()
+# (meldung.php) das Abbild; dort liest es wi_zustand().
 {
    my $ordner = $lbpdatadir;
    return unless defined $ordner and length $ordner;
    if (not -d $ordner) { mkdir($ordner, 0755); }
    my $ziel = $ordner . '/zustand.json';
-   my $tmp  = $ziel . '.tmp.' . $$;
+   require Digest::MD5;
+   my $ersatz = '/tmp/meld_merker_' . substr(Digest::MD5::md5_hex($ziel), 0, 10) . '_zustand.json';
 
-   my $fh;
-   if (!open($fh, '>:encoding(UTF-8)', $tmp)) {
-      LOGWARN("Zustandsabbild nicht schreibbar: $tmp ($!)");
-      return;
-   }
    my $jetzt = time;
-   print $fh "{\n";
-   print $fh '  "fassung": ' . js_str($version) . ",\n";
-   print $fh '  "zeit": ' . $jetzt . ",\n";
-   print $fh '  "start": ' . $start_zeit . ",\n";
-   print $fh '  "firmware": ' . js_str($hash{fw}) . ",\n";
-   print $fh '  "praefix": ' . js_str($hash{praefix}) . ",\n";
-   print $fh '  "ism8_ip": ' . js_str($hash{ism8i_ip}) . ",\n";
-   print $fh '  "online": ' . ($online_state ? 1 : 0) . ",\n";
-   print $fh '  "verbindungen_offen": ' . scalar(keys %ism8_clients) . ",\n";
-   print $fh '  "zaehler_umlauf": ' . $zaehler_umlauf . ",\n";
-   print $fh '  "unbekannt_min": ' . (defined $unbekannt_min ? $unbekannt_min : -1) . ",\n";
-   print $fh '  "unbekannt_max": ' . (defined $unbekannt_max ? $unbekannt_max : -1) . ",\n";
-   print $fh "  \"zaehler\": {\n";
+   $zustand_letzt = $jetzt;
+   my $js = "{\n"
+          . '  "fassung": ' . js_str($version) . ",\n"
+          . '  "zeit": ' . $jetzt . ",\n"
+          . '  "start": ' . $start_zeit . ",\n"
+          . '  "firmware": ' . js_str($hash{fw}) . ",\n"
+          . '  "praefix": ' . js_str($hash{praefix}) . ",\n"
+          . '  "ism8_ip": ' . js_str($hash{ism8i_ip}) . ",\n"
+          . '  "online": ' . ($online_state ? 1 : 0) . ",\n"
+          . '  "verbindungen_offen": ' . scalar(keys %ism8_clients) . ",\n"
+          . '  "zaehler_umlauf": ' . $zaehler_umlauf . ",\n"
+          . '  "unbekannt_min": ' . (defined $unbekannt_min ? $unbekannt_min : -1) . ",\n"
+          . '  "unbekannt_max": ' . (defined $unbekannt_max ? $unbekannt_max : -1) . ",\n"
+          . "  \"zaehler\": {\n";
    my @k = sort keys %zaehler;
    for my $i (0 .. $#k) {
-      print $fh '    ' . js_str($k[$i]) . ': ' . ($zaehler{$k[$i]} + 0)
-              . ($i < $#k ? ',' : '') . "\n";
+      $js .= '    ' . js_str($k[$i]) . ': ' . ($zaehler{$k[$i]} + 0)
+           . ($i < $#k ? ',' : '') . "\n";
    }
-   print $fh "  },\n";
-   print $fh "  \"werte\": {\n";
+   $js .= "  },\n  \"werte\": {\n";
    my @ids = sort { $a <=> $b } keys %zustand;
    for my $i (0 .. $#ids) {
       my $z = $zustand{$ids[$i]};
-      print $fh '    "' . $ids[$i] . '": {'
-              . '"g": ' . js_str($z->[0]) . ', '
-              . '"n": ' . js_str($z->[1]) . ', '
-              . '"w": ' . js_str($z->[2]) . ', '
-              . '"e": ' . js_str($z->[3]) . ', '
-              . '"t": ' . ($z->[4] + 0) . '}'
-              . ($i < $#ids ? ',' : '') . "\n";
+      $js .= '    "' . $ids[$i] . '": {'
+           . '"g": ' . js_str($z->[0]) . ', '
+           . '"n": ' . js_str($z->[1]) . ', '
+           . '"w": ' . js_str($z->[2]) . ', '
+           . '"e": ' . js_str($z->[3]) . ', '
+           . '"t": ' . ($z->[4] + 0) . '}'
+           . ($i < $#ids ? ',' : '') . "\n";
    }
-   print $fh "  }\n}\n";
-   close $fh;
+   $js .= "  }\n}\n";
 
-   if (!rename($tmp, $ziel)) {
-      LOGWARN("Zustandsabbild liess sich nicht umbenennen: $!");
+   for my $ort ($ziel, $ersatz) {
+      my $tmp = $ort . '.tmp.' . $$;
+      my $ok = open(my $fh, '>:encoding(UTF-8)', $tmp);
+      if ($ok) {
+         $ok = print $fh $js;
+         $ok = (close($fh) and $ok and rename($tmp, $ort));
+      }
+      if ($ok and $ort eq $ziel) {
+         unlink($ersatz) if -e $ersatz;
+         $zustand_schmutzig = 0;
+         return;
+      }
+      last if $ok;
+      my $grund = $!;
       unlink($tmp);
-      return;
+      if ($ort eq $ziel and $jetzt - $zustand_gemeldet >= 3600) {
+         $zustand_gemeldet = $jetzt;
+         LOGWARN("Zustandsabbild nicht schreibbar: $ziel ($grund) - gefuehrt wird so lange $ersatz.");
+      }
    }
-   $zustand_schmutzig = 0;
-   $zustand_letzt = $jetzt;
 }
 
 # Dieselbe Regel wie wi_conf_hat_inhalt() in wi_lib.php.

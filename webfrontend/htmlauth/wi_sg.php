@@ -901,7 +901,7 @@ function wi_sg_mqtt_aus($cfg, $immer)
 }
 
 /**
- * Merker unteilbar schreiben: Nebendatei mit PID, Rechte vor Inhalt, rename.
+ * Merker unteilbar schreiben, bei voller Speicherkarte in den Ersatz (meldung.php).
  * Seit dem Durchgang 02.10.2026 mit Kreis, Befehlszeilen und laden_seit (C1, C3).
  */
 function wi_sg_merker_schreiben(array $daten)
@@ -917,29 +917,16 @@ function wi_sg_merker_schreiben(array $daten)
     if ($js === false) {
         return false;
     }
-    $tmp = $ziel . '.tmp.' . getmypid();
-    $fh = @fopen($tmp, 'c');
-    if (!$fh) {
-        return false;
-    }
-    @chmod($tmp, 0644);
-    $ok = @ftruncate($fh, 0) && @fwrite($fh, $js) === strlen($js);
-    @fclose($fh);
-    if (!$ok) {
-        @unlink($tmp);
-        return false;
-    }
-    if (!@rename($tmp, $ziel)) {
-        @unlink($tmp);
-        return false;
-    }
-    return true;
+    return meld_merker_schreiben($ziel, $js) !== '';
 }
 
 /** Die zuletzt gestellte Lage, fuer die Anzeige. */
 function wi_sg_merker()
 {
-    $d = wi_sg_json_lesen(wi_sg_merker_datei());
+    $d = wi_sg_json_lesen(meld_merker_ersatz(wi_sg_merker_datei()));
+    if ($d === null) {
+        $d = wi_sg_json_lesen(wi_sg_merker_datei());
+    }
     if ($d === null) {
         // Ein Merker am alten Ort (bis zum Nachtrag 02.10.2026) gilt noch,
         // bis der naechste Lauf am neuen Ort schreibt.

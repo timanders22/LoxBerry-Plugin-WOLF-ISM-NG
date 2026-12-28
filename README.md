@@ -10,6 +10,16 @@ Plugins dieses Hauses an den Loxone Music Server, MusicServer4Home, eine
 eigene Adressvorlage, Alexa-NG oder Google-Lautsprecher (seit 3.1.8, ab Werk
 aus; Adresse und Vorlage nur im Heimnetz, die Sprechtoken in keiner Sicherung).
 
+## Neu in 3.1.32
+
+- **Behoben – Ausfall nach einer Pause sofort gemeldet:** War das ISM8 gerade getrennt, als der LoxBerry oder das Plugin ausgeschaltet wurde, zählte die ganze Zeit bis zum Wiedereinschalten als Ausfall. Die Ansage „Die Verbindung ist seit mindestens 60 Minuten unterbrochen“ und die Meldung an SignalBot kamen dann schon beim ersten Durchgang, bevor sich das ISM8 überhaupt wieder verbinden konnte. Jetzt zählen nur die 15 Minuten, in denen das Plugin wirklich nachgesehen hat; nach dem ersten Neustart des Dienstes während der Trennung beginnen sie einmal neu.
+- **Ansagen und SignalBot:** Steht dieselbe Meldung mehrfach in der Warteliste, geht sie nur einmal hinaus. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen. Tritt dieselbe Störung nach einer Entwarnung bald wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Wird eine Meldung eingeschaltet, während die Störung schon besteht, kommt sie nach der üblichen Wartezeit einmal; bisher blieb sie aus. Wer die Ansage ausschaltet, während eine Meldung noch auf das Ende der Sperre wartet, bekommt sie über SignalBot, sofern das eingeschaltet ist.
+- **Behoben – dieselbe Störung jede Stunde gemeldet:** Ließ sich der Datenordner nicht beschreiben, etwa weil die Speicherkarte voll war, meldete das Plugin eine anhaltende Störung der Heizung jede Stunde neu. Jetzt kommt sie einmal.
+- **Behoben – Störung nach dem Wiedereinschalten verschwiegen:** War eine Störung oder ein Ausfall gemeldet und wurde das Plugin danach ausgeschaltet, kam eine neue Störung, die beim Einschalten schon bestand, nicht mehr als Meldung. Jetzt wird sie gemeldet.
+- **Behoben – Störung eines zweiten Geräts verschwiegen:** War schon ein Gerät der Heizung gestört und fiel kurz danach ein weiteres aus, etwa das zweite Heizgerät oder ein Mischermodul, kam dafür keine Meldung. Jetzt wird jedes Gerät für sich gemeldet, mit eigener Sperre.
+- **Volle oder gesperrte Speicherkarte:** War der Datenträger voll, ging der gespeicherte Stand der Heizung verloren, und das Plugin meldete zu Unrecht einen Ausfall der Verbindung; bei gesperrtem Datenordner blieb eine neue Störung unbemerkt. Jetzt bleibt der Stand erhalten, neue Störungen werden gemeldet, und der Healthcheck nennt den Datenordner als Grund.
+- **SignalBot ohne Broker:** Ist der MQTT-Broker gerade nicht erreichbar, holt das Plugin die Meldung nach, sobald er wieder da ist. Bisher ging sie verloren.
+
 ## Neu in 3.1.31
 
 - **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird: ob der Dienst läuft, ob das ISM8 verbunden ist, wie alt der letzte Wert ist, ob die eingestellte Firmware zu den Telegrammen passt und, falls SG Ready eingeschaltet ist, ob Strompreise und Dimmsignal vorliegen. Zu sehen ist das in LoxBerry unter *Healthcheck*.

@@ -6,7 +6,7 @@
  * Zustandsabbild des Dienstes (data/plugins/<ordner>/zustand.json), erkennt
  * die Flanken und spricht ueber die gemeinsame Sprachausgabe
  * (wi_ansage_takt() in wi_lib.php). Ab Werk ist die Ausgabe aus; dann wird
- * nur die Flanke fortgeschrieben, gesprochen wird nichts.
+ * nichts gesprochen und nichts gemerkt.
  *
  * Warum ein Takt in PHP und keine Bruecke aus dem Perl-Dienst: ein Ausfall
  * des Dienstes ist nur von aussen zu erkennen, und eine Ansage dauert bis
